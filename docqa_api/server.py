@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, model_validator
 
+from .ark import Ark
 from .config import ApiError, Settings
 from .service import Service, public
 
@@ -196,7 +198,18 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    uvicorn.run(create_app(Settings.from_env()), host=args.host, port=args.port)
+    settings = Settings.from_env()
+    ark = Ark(settings)
+    try:
+        ark.check()
+    except ApiError as error:
+        raise SystemExit(f"启动失败：{error.message}")
+    finally:
+        ark.close()
+    uvicorn.run(create_app(settings), host=args.host, port=args.port)
+    # Do not wait for page or audio requests still in flight; they resume at the next start.
+    logging.shutdown()
+    os._exit(0)
 
 
 if __name__ == "__main__":

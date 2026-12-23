@@ -73,8 +73,9 @@ class Service:
 
     def close(self):
         self.stopping.set()
+        # The Ark client stays open: closing it under a running request would block that
+        # thread until its timeout. Unfinished files are picked up at the next start.
         self.ingest.close()
-        self.ark.close()
 
     def expire(self):
         while True:
@@ -173,7 +174,7 @@ class Service:
         yield "status", {"stage": "answering"}
         prompt = self.prompt(messages, chosen, listening, len(chosen) < len(passages) or bool(incomplete))
         citations, reason = Citations(len(chosen)), None
-        for kind, value in self.ark.stream(prompt, max_tokens):
+        for kind, value in self.ark.stream(prompt, max_tokens, self.ark.recognize_model if listening else None):
             if kind == "text":
                 text = citations.feed(value)
                 if text:

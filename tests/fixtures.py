@@ -131,6 +131,8 @@ class FakeArk:
 
         class Handler(Quiet):
             def do_GET(self):
+                if self.headers["Authorization"] != "Bearer ark-test":
+                    return self.reply({"error": {"code": "AuthenticationError"}}, status=401)
                 self.reply({"id": self.path.split("/")[-1], "status": "active"})
 
             def do_DELETE(self):

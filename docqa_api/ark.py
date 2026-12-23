@@ -14,7 +14,7 @@ RETRY = {429, 500, 502, 503, 504}
 
 class Ark:
     def __init__(self, settings):
-        self.model = settings.model
+        self.model, self.recognize_model = settings.model, settings.recognize_model
         self.http = httpx.Client(base_url=settings.ark_base_url, headers={"Authorization": f"Bearer {settings.ark_api_key}"},
                                  timeout=httpx.Timeout(300, connect=10),
                                  limits=httpx.Limits(max_connections=100, max_keepalive_connections=20))
@@ -22,8 +22,8 @@ class Ark:
     def close(self):
         self.http.close()
 
-    def body(self, messages, max_tokens, stream):
-        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "stream": stream,
+    def body(self, messages, max_tokens, stream, model=None):
+        body = {"model": model or self.model, "messages": messages, "max_tokens": max_tokens, "stream": stream,
                 "temperature": 0.2, "thinking": {"type": "disabled"}}
         if stream:
             body["stream_options"] = {"include_usage": True}
@@ -59,12 +59,20 @@ class Ark:
         if response.status_code == 429:
             return ApiError("model_busy", "模型服务繁忙，请稍后重试。", 503)
         if response.status_code in (401, 403):
-            return ApiError("model_auth", "模型服务鉴权失败，请检查服务端配置。", 502)
+            return ApiError("model_auth", f"模型服务鉴权失败（{code[:80]}），请检查服务端的 ARK_API_KEY。", 502)
         return ApiError("model_error", f"模型服务返回错误（{code[:80]}）。", 502)
 
-    def complete(self, messages, max_tokens=4096):
+    def check(self):
+        """Fail early on a bad key. Listing files is free."""
+        try:
+            self.open("GET", "/files", params={"limit": 1}, attempts=2)
+        except ApiError as error:
+            if error.code == "model_auth":
+                raise
+
+    def complete(self, messages, max_tokens=4096, model=None):
         """Returns (text, finish_reason, usage)."""
-        response = self.open("POST", "/chat/completions", json=self.body(messages, max_tokens, False))
+        response = self.open("POST", "/chat/completions", json=self.body(messages, max_tokens, False, model))
         try:
             data = response.json()
             choice = data["choices"][0]
@@ -72,9 +80,9 @@ class Ark:
         except (ValueError, KeyError, IndexError, TypeError):
             raise ApiError("model_error", "模型服务返回的数据无法识别。", 502) from None
 
-    def stream(self, messages, max_tokens=4096):
+    def stream(self, messages, max_tokens=4096, model=None):
         """Yields ("text", str), then ("end", (finish_reason, usage))."""
-        response = self.open("POST", "/chat/completions", stream=True, json=self.body(messages, max_tokens, True))
+        response = self.open("POST", "/chat/completions", stream=True, json=self.body(messages, max_tokens, True, model))
         reason, usage, finished = None, {}, False
         try:
             for line in response.iter_lines():

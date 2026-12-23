@@ -31,7 +31,8 @@ def parse_api_keys(raw):
 class Settings:
     ark_api_key: str = ""
     ark_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
-    model: str = "doubao-seed-2-2-turbo-261215"
+    model: str = "doubao-seed-2-2-turbo-261215"  # answers questions
+    recognize_model: str = "doubao-seed-2-2-turbo-261215"  # reads scans and images, listens to audio
     api_keys: dict = field(default_factory=dict)
     data_dir: Path = Path("data")
     max_file_bytes: int = 200 * 1024 * 1024
@@ -54,9 +55,10 @@ class Settings:
         if not env("ARK_API_KEY"):
             raise SystemExit("请设置 ARK_API_KEY（火山方舟 API Key）。")
         return cls(
-            ark_api_key=env("ARK_API_KEY"),
+            ark_api_key=env("ARK_API_KEY").strip(),
             ark_base_url=env("ARK_BASE_URL", cls.ark_base_url).rstrip("/"),
             model=env("DOCQA_MODEL", cls.model),
+            recognize_model=env("DOCQA_RECOGNIZE_MODEL", cls.recognize_model),
             api_keys=keys,
             data_dir=Path(env("DOCQA_DATA_DIR", "data")),
             max_file_bytes=int(env("DOCQA_MAX_FILE_MB", "200")) * 1024 * 1024,

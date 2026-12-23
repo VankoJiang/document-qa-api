@@ -1,14 +1,22 @@
-import threading
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 import httpx
 
+from docqa_api.ark import Ark
+from docqa_api.config import ApiError, Settings
 from docqa_api.retrieval import select
 from docqa_api.service import Citations
 
-from .base import KEY_B, ApiCase
-from .fixtures import pdf
+from .base import KEY_A, KEY_B, ApiCase
+from .fixtures import FakeArk, pdf
 
 
 class Chat(ApiCase):
@@ -174,25 +182,87 @@ class Long(ApiCase):
         self.assertLessEqual(sum(len(item["text"]) for item in chosen), 6000)
 
 
-class Restart(ApiCase):
-    def test_unfinished_work_resumes_and_expiry_removes_files(self):
-        self.ark.page_delay = {500: 1.5}
-        file_id = self.upload("r.pdf", pdf(["Text page kept only once, please.", 500]))["id"]
-        time.sleep(0.7)
-        store = self.app.state.service.store
-        self.assertEqual(store.internal(file_id)["status"], "processing")
-        type(self).stop()
-        self.ark.page_delay = {}
-        time.sleep(1.2)
-        store.update(file_id, status="processing")
-        type(self).start()
-        self.assertEqual(self.settled(file_id)["status"], "ready")
-        self.ask(files=[{"id": file_id}])
-        self.assertEqual(self.evidence().count("kept only once"), 1)
+class Expiry(ApiCase):
+    def test_expired_files_are_removed(self):
+        file_id = self.upload("e.txt", b"short lived")["id"]
+        self.settled(file_id)
         service = self.app.state.service
         service.store.update(file_id, expires=time.time() - 1)
         self.assertEqual(self.http.get(f"/v1/files/{file_id}").status_code, 404)
         self.assertEqual(service.store.expired(), [file_id])
+
+
+class Restart(unittest.TestCase):
+    """Runs the real process, because stopping it must not wait for requests in flight."""
+
+    def start(self):
+        process = subprocess.Popen([sys.executable, "-m", "docqa_api.server", "--port", str(self.port)], env=self.env,
+                                   cwd=Path(__file__).parent.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        for _ in range(100):
+            try:
+                self.http.get("/healthz")
+                return process
+            except httpx.TransportError:
+                time.sleep(0.1)
+        self.fail("server did not start")
+
+    def test_stops_at_once_and_resumes(self):
+        ark = FakeArk()
+        ark.page_delay = {500: 15}
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.env = {**os.environ, "ARK_API_KEY": "ark-test", "ARK_BASE_URL": ark.url, "DOCQA_API_KEYS": f"a:{KEY_A}",
+                    "DOCQA_DATA_DIR": folder.name}
+        self.http = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", headers={"Authorization": f"Bearer {KEY_A}"}, trust_env=False)
+        self.addCleanup(self.http.close)
+        process = self.start()
+        url = "/v1/files/" + self.http.post("/v1/files/upload", content=pdf(["Text page kept only once, please.", 500]),
+                                            headers={"X-File-Name": "r.pdf"}).json()["id"]
+        deadline = time.time() + 10
+        while self.http.get(url).json()["done"] < 1 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.http.get(url).json()["status"], "processing")
+        process.send_signal(signal.SIGINT)
+        process.wait(5)
+        ark.page_delay = {}
+        self.start()
+        while self.http.get(url).json()["status"] != "ready" and time.time() < deadline + 10:
+            time.sleep(0.05)
+        self.http.post("/v1/chat", json={"messages": [{"role": "user", "content": "?"}], "files": [{"id": url.split("/")[-1]}]})
+        evidence = ark.answers()[-1]["messages"][1]["content"]
+        self.assertEqual(evidence.count("kept only once"), 1)
+        self.assertIn("扫描内容编号500", evidence)
+
+
+class Models(ApiCase):
+    options = {"model": "answers", "recognize_model": "reads"}
+
+    def test_each_job_uses_its_own_model(self):
+        self.ark.transcribe_gate.clear()
+        audio = self.upload("a.mp3", b"0" * 500)["id"]
+        self.ask(files=[{"id": audio}])
+        self.assertEqual(self.ark.answers()[-1]["model"], "reads")  # it has to listen
+        self.ark.transcribe_gate.set()
+        self.settled(audio)
+        page = self.upload("p.pdf", pdf([300]))["id"]
+        self.ask(files=[{"id": audio}, {"id": page}])
+        self.assertEqual(self.ark.answers()[-1]["model"], "answers")
+        self.assertEqual({chat["model"] for chat in self.ark.chats if not chat["stream"]}, {"reads"})
+
+    def test_bad_key_is_reported_at_startup(self):
+        for key, bad in (("wrong", True), ("ark-test", False)):
+            ark = Ark(Settings(ark_api_key=key, ark_base_url=self.ark.url))
+            if bad:
+                with self.assertRaisesRegex(ApiError, "AuthenticationError"):
+                    ark.check()
+            else:
+                ark.check()
+            ark.close()
 
 
 class CitationFilter(unittest.TestCase):

@@ -154,7 +154,7 @@ class Ingest:
     def recognize(self, file_id, number, part, path=None):
         self.store.internal(file_id)  # stop early, and stop paying, once deleted
         text, reason, _ = self.ark.complete([{"role": "user", "content": [
-            part or provider.pdf_part(path), {"type": "text", "text": PAGE_PROMPT}]}], 8192)
+            part or provider.pdf_part(path), {"type": "text", "text": PAGE_PROMPT}]}], 8192, self.ark.recognize_model)
         text = extract.normalize(text)
         if text.strip("[]【】 。") == "空白页":
             text = ""
@@ -170,7 +170,7 @@ class Ingest:
             prompt = AUDIO_PROMPT
             if lines:
                 prompt += f"\n之前已转写到 [{clock(lines[-1][0])}]，请从这一时刻开始继续，不要重复更早的内容。"
-            text, reason, _ = self.ark.complete([{"role": "user", "content": [part, {"type": "text", "text": prompt}]}], 16000)
+            text, reason, _ = self.ark.complete([{"role": "user", "content": [part, {"type": "text", "text": prompt}]}], 16000, self.ark.recognize_model)
             found = parse_transcript(text)
             if reason == "length" and len(found) > 1:
                 found.pop()  # the last line was cut off; the next round starts from it
