@@ -191,7 +191,7 @@ class Ingest:
         else:
             warning = f"录音过长，只转写到 {clock(lines[-1][0])}。"
         self.store.update(file_id, total=1)
-        self.store.add_segments(file_id, group_transcript(lines), position=0, done=1)
+        self.store.add_segments(file_id, transcript_segments(lines), position=0, done=1)
         self.finish(file_id, warning)
 
 
@@ -221,19 +221,9 @@ def parse_transcript(text):
     return lines
 
 
-def group_transcript(lines, limit=600):
-    groups, current, start = [], "", 0
-    for moment, text in lines:
-        entry = f"[{clock(moment)}] {text}"
-        if current and len(current) + len(entry) > limit:
-            groups.append((start, current))
-            current = ""
-        if not current:
-            start = moment
-        current += ("\n" if current else "") + entry
-    if current:
-        groups.append((start, current))
-    return [{"kind": "time", "value": start, "text": piece} for start, text in groups for piece in extract.split_text(text)]
+def transcript_segments(lines):
+    """One passage per line, so that a citation points at the exact moment."""
+    return [{"kind": "time", "value": moment, "text": piece} for moment, text in lines for piece in extract.split_text(text)]
 
 
 def link_type(content_type, path):

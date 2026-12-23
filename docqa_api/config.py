@@ -41,6 +41,7 @@ class Settings:
     max_total_chars: int = 2_000_000
     context_chars: int = 200_000
     retention_hours: float = 72
+    listen_after_seconds: float = 8  # wait this long for a transcript, then answer by listening
     url_reuse_seconds: int = 3600
     allow_private_urls: bool = False
     recognize_workers: int = 6

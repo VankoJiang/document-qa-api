@@ -135,12 +135,15 @@ class Chat(ApiCase):
 
 
 class Audio(ApiCase):
+    options = {"listen_after_seconds": 0.3}
+
     def test_question_before_and_after_transcription(self):
         self.ark.transcribe_gate.clear()
         file_id = self.upload("会议.m4a", b"0" * 5000)["id"]
         first = self.ask("什么时候交付？", files=[{"id": file_id}])
         self.assertEqual(first["coverage"]["audio_heard_directly"], [file_id])
-        content = self.ark.answers()[-1]["messages"][1]["content"]
+        content = self.ark.answers()[-1]["messages"][-1]["content"]
+        self.assertIn("什么时候交付？", content[1]["text"])
         self.assertEqual((content[0]["type"], content[0]["input_audio"]["format"]), ("input_audio", "m4a"))
         self.ark.transcribe_gate.set()
         self.assertEqual(self.settled(file_id)["status"], "ready")
@@ -148,9 +151,14 @@ class Audio(ApiCase):
         self.assertEqual(second["coverage"]["audio_heard_directly"], [])
         text = self.evidence()
         self.assertIsInstance(self.ark.answers()[-1]["messages"][1]["content"], str)
-        for line in ("[00:05] 说话人1：开始开会。", "[00:40] 说话人1：周五之前交付。", "[75:08] 说话人2：好的，散会。"):
+        for line in ("[1] （00:05）\n说话人1：开始开会。", "[2] （00:40）\n说话人1：周五之前交付。", "[3] （75:08）\n说话人2：好的，散会。"):
             self.assertEqual(text.count(line), 1, line)
         self.assertEqual(second["citations"][0]["location"], {"type": "time", "value": 5, "label": "00:05"})
+
+    def test_short_audio_waits_for_the_transcript(self):
+        self.app.state.service.settings.listen_after_seconds = 8
+        file_id = self.upload("短.m4a", b"0" * 5001)["id"]
+        self.assertEqual(self.ask("什么时候交付？", files=[{"id": file_id}])["coverage"]["audio_heard_directly"], [])
 
     def test_large_audio_is_uploaded_and_cleaned_up(self):
         file_id = self.upload("long.mp3", b"0" * (11 << 20))["id"]
@@ -301,6 +309,11 @@ class CitationFilter(unittest.TestCase):
             filtering = Citations(3)
             out = "".join(filtering.feed(text[i:i + size]) for i in range(0, len(text), size)) + filtering.feed("", final=True)
             self.assertEqual((out, filtering.used), ("甲 [1]，乙[2]，丙 [x]，丁 [12", [1, 2]))
+
+    def test_unknown_numbers(self):
+        self.assertEqual(Citations(3).feed("共 9 条 [25]。", final=True), "共 9 条。")
+        only = Citations(1)  # a single source leaves no doubt about what was meant
+        self.assertEqual((only.feed("提前到十五号 [2]。", final=True), only.used), ("提前到十五号 [1]。", [1]))
 
 
 if __name__ == "__main__":

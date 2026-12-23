@@ -15,9 +15,9 @@ CASES = [
     ("文字文档（英文提问）", {"text": NOTE}, "How long does the pilot last?", "four|4"),
     ("资料没有的内容", {"text": NOTE}, "项目预算是多少？", "没有|未提"),
     ("网页", {"type": "link", "url": "https://docs.python.org/zh-cn/3/library/venv.html"}, "怎么创建虚拟环境？", "venv"),
-    ("PDF", {"type": "doc", "name": "demo.pdf", "url": "https://asset.ark-doc-resources.cn/files/resources/demo.pdf"}, "用两句话概括这份文档。", ""),
+    ("PDF", {"type": "doc", "name": "demo.pdf", "url": "https://asset.ark-doc-resources.cn/files/resources/demo.pdf"}, "用两句话概括这份文档。", "扩散"),
     ("录音", {"type": "audio", "name": "demo.mp3",
-             "url": "https://asset.ark-doc-resources.cn/audio/advanced-usage/ark_demo_audio.mp3"}, "录音里说了什么？", ""),
+             "url": "https://asset.ark-doc-resources.cn/audio/advanced-usage/ark_demo_audio.mp3"}, "录音里说了什么？", "入口即化"),
 ]
 
 
@@ -51,6 +51,7 @@ def main():
                     else:
                         last.update(data)
         ok = bool(answer) and not error and any(word in answer for word in expected.split("|"))
+        ok = ok and bool(last.get("citations")) == (title != "资料没有的内容")
         failed += not ok
         print(f"\n[{'通过' if ok else '需检查'}] {title}：{question}\n{error or answer}")
         if first:
