@@ -1,6 +1,7 @@
 """Volcengine Ark client. Replace this module to use another model provider."""
 import base64
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -8,13 +9,16 @@ import httpx
 
 from .config import ApiError
 
+log = logging.getLogger("docqa")
 INLINE_AUDIO = 10 * 1024 * 1024
 RETRY = {429, 500, 502, 503, 504}
+FIRST_WORDS = 25  # seconds to wait before trying the fallback model
 
 
 class Ark:
     def __init__(self, settings):
         self.model, self.recognize_model = settings.model, settings.recognize_model
+        self.fallback_model = settings.fallback_model
         self.http = httpx.Client(base_url=settings.ark_base_url, headers={"Authorization": f"Bearer {settings.ark_api_key}"},
                                  timeout=httpx.Timeout(300, connect=10),
                                  limits=httpx.Limits(max_connections=100, max_keepalive_connections=20))
@@ -70,9 +74,10 @@ class Ark:
             if error.code == "model_auth":
                 raise
 
-    def complete(self, messages, max_tokens=4096, model=None):
+    def complete(self, messages, max_tokens=4096, model=None, timeout=300, attempts=3):
         """Returns (text, finish_reason, usage)."""
-        response = self.open("POST", "/chat/completions", json=self.body(messages, max_tokens, False, model))
+        response = self.open("POST", "/chat/completions", json=self.body(messages, max_tokens, False, model),
+                             attempts=attempts, timeout=httpx.Timeout(timeout, connect=10))
         try:
             data = response.json()
             choice = data["choices"][0]
@@ -81,8 +86,26 @@ class Ark:
             raise ApiError("model_error", "模型服务返回的数据无法识别。", 502) from None
 
     def stream(self, messages, max_tokens=4096, model=None):
-        """Yields ("text", str), then ("end", (finish_reason, usage))."""
-        response = self.open("POST", "/chat/completions", stream=True, json=self.body(messages, max_tokens, True, model))
+        """Yields ("text", str), then ("end", (finish_reason, usage)).
+
+        Without an explicit model, a busy or slow model is replaced before any text was sent.
+        """
+        backup = self.fallback_model if not model and self.fallback_model != self.model else None
+        started = False
+        try:
+            for item in self.stream_one(messages, max_tokens, model or self.model, FIRST_WORDS if backup else 120, 1 if backup else 3):
+                started = True
+                yield item
+            return
+        except ApiError as error:
+            if started or not backup or error.code == "model_auth":
+                raise
+            log.warning("%s failed (%s), using %s", self.model, error.code, backup)
+        yield from self.stream_one(messages, max_tokens, backup, 60, 2)
+
+    def stream_one(self, messages, max_tokens, model, timeout, attempts):
+        response = self.open("POST", "/chat/completions", stream=True, attempts=attempts, json=self.body(messages, max_tokens, True, model),
+                             timeout=httpx.Timeout(timeout, connect=10))
         reason, usage, finished = None, {}, False
         try:
             for line in response.iter_lines():

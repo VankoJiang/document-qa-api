@@ -233,7 +233,7 @@ class Service:
     def expand(self, question):
         """Synonyms and translations help keyword search; carry on without them on failure."""
         try:
-            text, _, usage = self.ark.complete([{"role": "user", "content": EXPAND + question[:1000]}], 200)
+            text, _, usage = self.ark.complete([{"role": "user", "content": EXPAND + question[:1000]}], 200, timeout=8, attempts=1)
             return text[:500], usage
         except ApiError:
             return "", {}

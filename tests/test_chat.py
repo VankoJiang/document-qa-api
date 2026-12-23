@@ -12,6 +12,7 @@ import httpx
 
 from docqa_api.ark import Ark
 from docqa_api.config import ApiError, Settings
+from docqa_api.ingest import parse_transcript
 from docqa_api.retrieval import select
 from docqa_api.service import Citations
 
@@ -85,7 +86,7 @@ class Chat(ApiCase):
         self.settled(file_id)
         self.ark.fail = [429, 503]
         self.ask(files=[{"id": file_id}])  # recovers by retrying
-        self.ark.fail = [400]
+        self.ark.fail = [400, 400]
         error = self.ask(files=[{"id": file_id}], status=502)
         self.assertNotIn("secret", str(error))
         self.ark.cut = True
@@ -263,6 +264,34 @@ class Models(ApiCase):
             else:
                 ark.check()
             ark.close()
+
+
+class Fallback(ApiCase):
+    options = {"model": "first", "fallback_model": "second"}
+
+    def test_busy_model_is_replaced_before_any_text(self):
+        file_id = self.upload("f.txt", b"content")["id"]
+        self.ark.fail = [429]
+        self.assertTrue(self.ask(files=[{"id": file_id}])["answer"])
+        self.assertEqual([chat["model"] for chat in self.ark.answers()[-2:]], ["first", "second"])
+
+    def test_no_switch_after_text_was_sent(self):
+        file_id = self.upload("f.txt", b"content")["id"]
+        self.settled(file_id)
+        self.ark.cut, before = True, len(self.ark.answers())
+        self.ask(files=[{"id": file_id}], status=502)
+        self.ark.cut = False
+        self.assertEqual(len(self.ark.answers()), before + 1)
+
+
+class Transcript(unittest.TestCase):
+    def test_formats_seen_from_real_models(self):
+        text = "好的，我会按照你要求的格式转写：\n\n[0.00] 说话人1：大家好。\n[2.67] 说话人1：第一件事。\n[62.5秒] 完。"
+        self.assertEqual(parse_transcript(text), [(0, "说话人1：大家好。"), (2, "说话人1：第一件事。"), (62, "完。")])
+        self.assertEqual(parse_transcript("[0.00-26.55] 说话人1：周会"), [(0, "说话人1：周会")])
+        self.assertEqual(parse_transcript("[01:05-01:20] 甲\n接着说\n[1:00:02] 乙"), [(65, "甲\n接着说"), (3602, "乙")])
+        self.assertEqual(parse_transcript("[无语音]"), [])
+        self.assertEqual(parse_transcript("没有时间的文字"), [(0, "没有时间的文字")])
 
 
 class CitationFilter(unittest.TestCase):

@@ -84,8 +84,9 @@ curl -N http://127.0.0.1:8780/v1/chat \
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `DOCQA_MODEL` | `doubao-seed-2-2-turbo-261215` | 回答问题的模型，可换成方舟上的任意文本模型 |
-| `DOCQA_RECOGNIZE_MODEL` | `doubao-seed-2-2-turbo-261215` | 识别扫描页、图片和录音的模型，需支持 PDF 和音频输入 |
+| `DOCQA_MODEL` | `doubao-seed-2-0-mini-260428` | 回答问题的模型，可换成方舟上的其他文本模型 |
+| `DOCQA_FALLBACK_MODEL` | `deepseek-v4-1-flash-261214` | 主模型繁忙、出错或 25 秒没有回应时改用它；与主模型相同则不切换 |
+| `DOCQA_RECOGNIZE_MODEL` | `doubao-seed-2-0-mini-260428` | 识别扫描页、图片和录音的模型，需支持 PDF 和音频输入 |
 | `DOCQA_DATA_DIR` | `data` | 数据目录 |
 | `DOCQA_RETENTION_HOURS` | `72` | 文字保留时长，到期自动删除 |
 | `DOCQA_MAX_FILE_MB` | `200` | 单文件上限；图片固定为 10 MB |
@@ -120,4 +121,10 @@ python -m unittest
 
 ```bash
 DOCQA_KEY=调用方密钥 python scripts/live_check.py
+```
+
+对比不同模型的正确率、速度和费用：
+
+```bash
+ARK_API_KEY=方舟密钥 python scripts/compare_models.py
 ```
