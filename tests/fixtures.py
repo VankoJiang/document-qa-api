@@ -5,6 +5,7 @@ import json
 import re
 import threading
 import time
+import wave
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -94,6 +95,18 @@ def serve(handler):
     return server, f"http://127.0.0.1:{server.server_port}"
 
 
+def recording(sounds):
+    """A WAV file from (seconds, loud) parts."""
+    body = b"".join((b"\x00\x20\x00\xe0" if loud else b"\0\0\0\0") * int(seconds * 4000) for seconds, loud in sounds)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(8000)
+        file.writeframes(body)
+    return out.getvalue()
+
+
 class FakeWeb:
     def __init__(self):
         self.files, self.hits = {}, []
@@ -121,10 +134,11 @@ class FakeArk:
     """Answers like Ark, and records every request."""
 
     def __init__(self):
-        self.chats, self.deleted, self.uploads = [], [], []
+        self.chats = []
         self.fail, self.page_delay, self.bad_pages = [], {}, set()
         self.transcribe_gate = threading.Event()
         self.transcribe_gate.set()
+        self.transcripts, self.lock = [], threading.Lock()
         self.answer = ["根据资料，结论", "如下 [", "1", "][999]，见 [2026] 年。"]
         self.finish, self.cut = "stop", False
         ark = self
@@ -135,16 +149,9 @@ class FakeArk:
                     return self.reply({"error": {"code": "AuthenticationError"}}, status=401)
                 self.reply({"id": self.path.split("/")[-1], "status": "active"})
 
-            def do_DELETE(self):
-                ark.deleted.append(self.path.split("/")[-1])
-                self.reply({"deleted": True})
-
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
                 assert self.headers["Authorization"] == "Bearer ark-test"
-                if self.path == "/files":
-                    ark.uploads.append(raw)
-                    return self.reply({"id": f"remote-{len(ark.uploads)}", "status": "processing"})
                 body = json.loads(raw)
                 ark.chats.append(body)
                 if ark.fail:
@@ -188,9 +195,8 @@ class FakeArk:
         if part["type"] == "image_url":
             return "照片里的菜单：牛肉面 28 元", "stop"
         self.transcribe_gate.wait(20)
-        if "之前已转写到" in content[1]["text"]:
-            return "[00:40] 说话人1：周五之前交付。\n[75:08] 说话人2：好的，散会。", "stop"
-        return "[00:05] 说话人1：开始开会。\n[00:40] 说话人1：周五之", "length"
+        with self.lock:
+            return self.transcripts.pop(0) if self.transcripts else ("现在开始开会了。项目周五之前交付。", "stop")
 
     def answers(self):
         return [chat for chat in self.chats if chat["stream"]]

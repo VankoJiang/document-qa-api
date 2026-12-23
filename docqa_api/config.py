@@ -33,7 +33,7 @@ class Settings:
     ark_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
     model: str = "doubao-seed-2-0-mini-260428"  # answers questions
     fallback_model: str = "deepseek-v4-1-flash-261214"  # answers when the first model is busy or slow
-    recognize_model: str = "doubao-seed-2-0-mini-260428"  # reads scans and images, listens to audio
+    recognize_model: str = "doubao-seed-2-0-mini-260428"  # reads scans and images, transcribes audio
     api_keys: dict = field(default_factory=dict)
     data_dir: Path = Path("data")
     max_file_bytes: int = 200 * 1024 * 1024
@@ -41,7 +41,6 @@ class Settings:
     max_total_chars: int = 2_000_000
     context_chars: int = 200_000
     retention_hours: float = 72
-    listen_after_seconds: float = 8  # wait this long for a transcript, then answer by listening
     url_reuse_seconds: int = 3600
     allow_private_urls: bool = False
     recognize_workers: int = 6

@@ -10,7 +10,6 @@ import httpx
 from .config import ApiError
 
 log = logging.getLogger("docqa")
-INLINE_AUDIO = 10 * 1024 * 1024
 RETRY = {429, 500, 502, 503, 504}
 FIRST_WORDS = 25  # seconds to wait before trying the fallback model
 
@@ -85,15 +84,15 @@ class Ark:
         except (ValueError, KeyError, IndexError, TypeError):
             raise ApiError("model_error", "模型服务返回的数据无法识别。", 502) from None
 
-    def stream(self, messages, max_tokens=4096, model=None):
+    def stream(self, messages, max_tokens=4096):
         """Yields ("text", str), then ("end", (finish_reason, usage)).
 
-        Without an explicit model, a busy or slow model is replaced before any text was sent.
+        A busy or slow model is replaced as long as no text was sent.
         """
-        backup = self.fallback_model if not model and self.fallback_model != self.model else None
+        backup = self.fallback_model if self.fallback_model != self.model else None
         started = False
         try:
-            for item in self.stream_one(messages, max_tokens, model or self.model, FIRST_WORDS if backup else 120, 1 if backup else 3):
+            for item in self.stream_one(messages, max_tokens, self.model, FIRST_WORDS if backup else 120, 1 if backup else 3):
                 started = True
                 yield item
             return
@@ -132,27 +131,6 @@ class Ark:
             raise ApiError("model_interrupted", "模型回答中断，请重试。", 502)
         yield "end", (reason, usage)
 
-    def upload(self, path, name, mime):
-        """Upload a file that Ark deletes after a day, and wait until it is usable."""
-        with open(path, "rb") as source:
-            data = self.open("POST", "/files", attempts=1, files={"file": (name, source, mime)},
-                             data={"purpose": "user_data", "expire_at": str(int(time.time()) + 86400 + 300)}).json()
-        remote, deadline = data["id"], time.monotonic() + 300
-        while data.get("status") == "processing" and time.monotonic() < deadline:
-            time.sleep(1)
-            data = self.open("GET", f"/files/{remote}").json()
-        if data.get("status") != "active":
-            self.delete(remote)
-            raise ApiError("audio_failed", "模型服务无法处理该音频。")
-        return remote
-
-    def delete(self, remote):
-        """Best effort: Ark also expires the file by itself."""
-        try:
-            self.open("DELETE", f"/files/{remote}", attempts=2)
-        except ApiError:
-            pass
-
 
 def encoded(path):
     return base64.b64encode(Path(path).read_bytes()).decode()
@@ -166,7 +144,5 @@ def image_part(path, mime):
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded(path)}"}}
 
 
-def audio_part(path, ext, remote):
-    if remote:
-        return {"type": "input_audio", "input_audio": {"file_id": remote}}
-    return {"type": "input_audio", "input_audio": {"data": encoded(path), "format": ext.lstrip(".")}}
+def audio_part(path):
+    return {"type": "input_audio", "input_audio": {"data": encoded(path), "format": "mp3"}}

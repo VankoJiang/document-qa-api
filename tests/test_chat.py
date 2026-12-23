@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -6,18 +7,20 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
 from docqa_api.ark import Ark
+from docqa_api.audio import sentences
 from docqa_api.config import ApiError, Settings
-from docqa_api.ingest import parse_transcript
 from docqa_api.retrieval import select
 from docqa_api.service import Citations
 
 from .base import KEY_A, KEY_B, ApiCase
-from .fixtures import FakeArk, pdf
+from .fixtures import FakeArk, pdf, recording
 
 
 class Chat(ApiCase):
@@ -134,39 +137,41 @@ class Chat(ApiCase):
         self.assertEqual(self.ask(files=many, status=400)["error"]["code"], "too_many_files")
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class Audio(ApiCase):
-    options = {"listen_after_seconds": 0.3}
+    def setUp(self):
+        self.ark.transcripts = []
 
-    def test_question_before_and_after_transcription(self):
+    def test_answers_point_at_the_moment(self):
+        file_id = self.upload("会议.wav", recording([(20, True)]))["id"]
+        result = self.ask("什么时候交付？", files=[{"id": file_id}])
+        self.assertIn("[1] （00:00）\n现在开始开会了。项目周五之前交付。", self.evidence())
+        self.assertEqual(result["citations"][0]["location"], {"type": "time", "value": 0, "label": "00:00"})
+        sent = next(chat for chat in self.ark.chats if isinstance(chat["messages"][-1]["content"], list))
+        self.assertEqual(sent["messages"][-1]["content"][0]["input_audio"]["format"], "mp3")
+
+    def test_long_recording_is_read_in_pieces(self):
+        # The first piece loops once and recovers; the second never does.
+        with patch.object(self.app.state.service.ingest, "pieces", ThreadPoolExecutor(1)):
+            self.ark.transcripts = [("啊" * 9, "length"), ("第一段。", "stop"), ("啊" * 9, "length"), ("啊" * 9, "length"), ("最后一段。", "stop")]
+            file_id = self.upload("long.wav", recording([(30, True), (1, False), (33, True), (1, False), (20, True)]))["id"]
+            row = self.settled(file_id)
+        self.assertEqual((row["status"], row["done"], row["total"]), ("ready", 3, 3))
+        self.assertIn("1 段无法识别", row["warning"])
+        self.assertIn("00:30", row["warning"])
+        self.ask(files=[{"id": file_id}])
+        self.assertIn("[1] （00:00）\n第一段。\n[2] （01:04）\n最后一段。", self.evidence())
+
+    def test_finished_pieces_can_be_asked_about(self):
         self.ark.transcribe_gate.clear()
-        file_id = self.upload("会议.m4a", b"0" * 5000)["id"]
-        first = self.ask("什么时候交付？", files=[{"id": file_id}])
-        self.assertEqual(first["coverage"]["audio_heard_directly"], [file_id])
-        content = self.ark.answers()[-1]["messages"][-1]["content"]
-        self.assertIn("什么时候交付？", content[1]["text"])
-        self.assertEqual((content[0]["type"], content[0]["input_audio"]["format"]), ("input_audio", "m4a"))
+        file_id = self.upload("wait.wav", recording([(21, True)]))["id"]
+        self.assertEqual(self.ask(files=[{"id": file_id}], wait_seconds=0.5, status=409)["error"]["code"], "files_not_ready")
         self.ark.transcribe_gate.set()
         self.assertEqual(self.settled(file_id)["status"], "ready")
-        second = self.ask("什么时候交付？", files=[{"id": file_id}])
-        self.assertEqual(second["coverage"]["audio_heard_directly"], [])
-        text = self.evidence()
-        self.assertIsInstance(self.ark.answers()[-1]["messages"][1]["content"], str)
-        for line in ("[1] （00:05）\n说话人1：开始开会。", "[2] （00:40）\n说话人1：周五之前交付。", "[3] （75:08）\n说话人2：好的，散会。"):
-            self.assertEqual(text.count(line), 1, line)
-        self.assertEqual(second["citations"][0]["location"], {"type": "time", "value": 5, "label": "00:05"})
 
-    def test_short_audio_waits_for_the_transcript(self):
-        self.app.state.service.settings.listen_after_seconds = 8
-        file_id = self.upload("短.m4a", b"0" * 5001)["id"]
-        self.assertEqual(self.ask("什么时候交付？", files=[{"id": file_id}])["coverage"]["audio_heard_directly"], [])
-
-    def test_large_audio_is_uploaded_and_cleaned_up(self):
-        file_id = self.upload("long.mp3", b"0" * (11 << 20))["id"]
-        self.assertEqual(self.settled(file_id)["status"], "ready")
-        sent = [chat for chat in self.ark.chats if isinstance(chat["messages"][-1]["content"], list)][-1]
-        self.assertEqual(sent["messages"][-1]["content"][0]["input_audio"], {"file_id": "remote-1"})
-        self.http.delete(f"/v1/files/{file_id}")
-        self.assertEqual(self.ark.deleted, ["remote-1"])
+    def test_not_a_recording(self):
+        for name, body in (("a.mp3", b"0" * 500), ("b.wav", b"#EXTM3U\n#EXTINF:1,\n/etc/hosts\n"), ("c.aac", b"ffconcat version 1.0\nfile /etc/hosts\n")):
+            self.assertEqual(self.settled(self.upload(name, body)["id"])["error"]["code"], "file_corrupted", name)
 
 
 class Long(ApiCase):
@@ -252,12 +257,7 @@ class Models(ApiCase):
     options = {"model": "answers", "recognize_model": "reads"}
 
     def test_each_job_uses_its_own_model(self):
-        self.ark.transcribe_gate.clear()
-        audio = self.upload("a.mp3", b"0" * 500)["id"]
-        self.ask(files=[{"id": audio}])
-        self.assertEqual(self.ark.answers()[-1]["model"], "reads")  # it has to listen
-        self.ark.transcribe_gate.set()
-        self.settled(audio)
+        audio = self.upload("a.wav", recording([(2, True)]))["id"]
         page = self.upload("p.pdf", pdf([300]))["id"]
         self.ask(files=[{"id": audio}, {"id": page}])
         self.assertEqual(self.ark.answers()[-1]["model"], "answers")
@@ -292,14 +292,13 @@ class Fallback(ApiCase):
         self.assertEqual(len(self.ark.answers()), before + 1)
 
 
-class Transcript(unittest.TestCase):
-    def test_formats_seen_from_real_models(self):
-        text = "好的，我会按照你要求的格式转写：\n\n[0.00] 说话人1：大家好。\n[2.67] 说话人1：第一件事。\n[62.5秒] 完。"
-        self.assertEqual(parse_transcript(text), [(0, "说话人1：大家好。"), (2, "说话人1：第一件事。"), (62, "完。")])
-        self.assertEqual(parse_transcript("[0.00-26.55] 说话人1：周会"), [(0, "说话人1：周会")])
-        self.assertEqual(parse_transcript("[01:05-01:20] 甲\n接着说\n[1:00:02] 乙"), [(65, "甲\n接着说"), (3602, "乙")])
-        self.assertEqual(parse_transcript("[无语音]"), [])
-        self.assertEqual(parse_transcript("没有时间的文字"), [(0, "没有时间的文字")])
+class Sentences(unittest.TestCase):
+    def test_times_follow_the_text(self):
+        self.assertEqual(sentences("一二三四五六七八九。一二三四五六七八九！", 100, 20, least=8), [(100, "一二三四五六七八九。"), (110, "一二三四五六七八九！")])
+        self.assertEqual(sentences("好。我们现在开始开会，没有句号", 5, 10), [(5, "好。我们现在开始开会，没有句号")])
+        self.assertEqual([text for _, text in sentences("The first item is done. Version 2.5 ships on Friday.", 0, 9, least=8)],
+                         ["The first item is done.", "Version 2.5 ships on Friday."])
+        self.assertEqual(sentences("", 0, 9), [])
 
 
 class CitationFilter(unittest.TestCase):

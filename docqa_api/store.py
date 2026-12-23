@@ -9,7 +9,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
   id TEXT PRIMARY KEY, tenant TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, url TEXT,
   cache_key TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, error_message TEXT,
-  total INTEGER, done INTEGER NOT NULL DEFAULT 0, stage TEXT, warning TEXT, ext TEXT, path TEXT, remote_id TEXT,
+  total INTEGER, done INTEGER NOT NULL DEFAULT 0, warning TEXT, ext TEXT, path TEXT,
   created REAL NOT NULL, expires REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS files_cache ON files (tenant, cache_key);
 CREATE TABLE IF NOT EXISTS segments (
@@ -114,12 +114,11 @@ class Store:
             self.db.execute("UPDATE files SET path = NULL WHERE id = ?", (file_id,))
 
     def delete(self, file_id):
-        """Remove a file and its text. Returns the remote id to delete, if any."""
+        """Remove a file and its text."""
         with self.lock:
-            row = self.internal(file_id)
+            self.internal(file_id)
             self.db.execute("DELETE FROM files WHERE id = ?", (file_id,))
         self.raw_path(file_id).unlink(missing_ok=True)
-        return row["remote_id"]
 
     def expired(self):
         return [row["id"] for row in self.query("SELECT id FROM files WHERE expires <= ?", time.time())]

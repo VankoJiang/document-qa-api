@@ -1,7 +1,7 @@
 """Compare Ark models on document Q&A: correctness, speed and cost.
 
 ARK_API_KEY=... python scripts/compare_models.py [--assets DIR] [--output results.json]
---assets may hold image.png/image.txt and audio.m4a/audio.txt to compare recognition as well.
+--assets may hold image.png/image.txt and audio.mp3/audio.txt to compare recognition as well.
 """
 import argparse
 import difflib
@@ -141,19 +141,18 @@ def recognition(settings, model, assets):
     client, results = provider.Ark(Settings(**settings)), {}
     client.http.timeout = 90
     try:
-        for kind, name, prompt in (("image", "image.png", ingest.PAGE_PROMPT), ("audio", "audio.m4a", ingest.AUDIO_PROMPT)):
+        for kind, name, prompt in (("image", "image.png", ingest.PAGE_PROMPT), ("audio", "audio.mp3", ingest.AUDIO_PROMPT)):
             path = assets / name
             if not path.exists():
                 continue
-            part = provider.image_part(path, "image/png") if kind == "image" else provider.audio_part(path, ".m4a", None)
+            part = provider.image_part(path, "image/png") if kind == "image" else provider.audio_part(path)
             started = time.monotonic()
             try:
                 text, _, usage = client.complete([{"role": "user", "content": [part, {"type": "text", "text": prompt}]}], 8192, model)
             except ApiError as error:
                 results[kind] = {"error": error.message}
                 continue
-            plain = "".join(line for _, line in ingest.parse_transcript(text)) if kind == "audio" else text
-            results[kind] = {"accuracy": round(similarity(plain, (assets / f"{kind}.txt").read_text()), 3), "text": text,
+            results[kind] = {"accuracy": round(similarity(text, (assets / f"{kind}.txt").read_text()), 3), "text": text,
                              "seconds": round(time.monotonic() - started, 2), "usage": usage}
     finally:
         client.close()
