@@ -1,0 +1,122 @@
+# 文档问答 API（火山方舟版）
+
+给手机助手用的文档问答服务：传入文件链接或直接上传，用自然语言提问，流式返回答案和原文引用。
+
+- **文档**：PDF（含扫描件）、Word（.docx）、PPT（.pptx）、Excel（.xlsx）、TXT、Markdown、CSV、HTML
+- **图片**：PNG、JPG、WebP
+- **网页**：公开网页链接
+- **录音**：MP3、WAV、M4A、AAC，单次最长 120 分钟
+
+电子版文件在服务器上直接提取文字，不调用模型；只有扫描页、图片和录音才交给模型识别。
+
+## 启动
+
+需要 Python 3.10 以上，以及已开通豆包模型的[火山方舟 API Key](https://docs.volcengine.com/docs/ark/chat-api?lang=zh)。
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+```bash
+export ARK_API_KEY=你的方舟密钥
+export DOCQA_API_KEYS=vendor-a:至少16位的随机密钥
+.venv/bin/python -m docqa_api.server
+```
+
+服务地址是 `http://127.0.0.1:8780`，可交互的接口文档在 `/docs`。`DOCQA_API_KEYS` 是发给调用方的密钥，每个租户一个，多个用逗号分隔，租户之间看不到彼此的文件。
+
+## 提问
+
+```bash
+curl -N http://127.0.0.1:8780/v1/chat \
+  -H "Authorization: Bearer 调用方密钥" -H "Content-Type: application/json" \
+  -d '{
+    "stream": true,
+    "messages": [{"role": "user", "content": "对比两份合同的付款条款"}],
+    "files": [
+      {"type": "doc", "name": "合同A.pdf", "url": "https://example.com/a.pdf"},
+      {"id": "file_已提交的文件"}
+    ]
+  }'
+```
+
+| 字段 | 说明 |
+|---|---|
+| `messages` | user、assistant 交替，以 user 开头和结尾。服务不保存对话，每次传完整历史 |
+| `messages[].files` | 该轮新增的文件，后续轮次继续有效 |
+| `files` | 当前轮文件的简写。每项为 `id`，或 `type`（`doc`、`link`、`audio`）加 `url` |
+| `stream` | 默认 `false` |
+| `max_tokens` | 答案长度上限，默认 4096 |
+| `wait_seconds` | 最多等文件处理多久，默认 60；超时后用已读完的部分回答，`coverage` 会注明 |
+
+流式事件依次为：
+
+| 事件 | 内容 |
+|---|---|
+| `status` | `reading`（含每个文件的进度）或 `answering` |
+| `delta` | 答案文字片段 `text` |
+| `citations` | 答案中 `[n]` 对应的文件名、位置（页、幻灯片、工作表、时间点）和原文 |
+| `done` | 文件状态、资料覆盖情况、是否截断、token 用量 |
+| `error` | 生成中途出错时的 `code` 和 `message` |
+
+非流式返回同样的内容：`answer`、`citations`、`files`、`coverage`、`truncated`、`usage`。`usage` 只含问答本身，不含扫描页和录音识别。
+
+## 预读：让用户感觉更快
+
+用户一选中文件就提交，等问题打完时通常已经读好。
+
+| 接口 | 用途 |
+|---|---|
+| `POST /v1/files` | 提交链接：`{"type": "doc", "url": "...", "name": "a.pdf"}` |
+| `POST /v1/files/upload` | 上传文件：请求体为文件内容，`X-File-Name` 为 URL 编码后的文件名 |
+| `GET /v1/files/{id}` | 查询进度；`askable` 为 `true` 时即可提问 |
+| `DELETE /v1/files/{id}` | 删除文件及其文字 |
+
+多轮对话请用 `id`。带签名的链接每次都不同，重复传 `url` 会重复处理。
+
+录音提交后即可提问，由模型直接听录音回答；后台同时转写，完成后改用文字，并能引用到时间点。直接听录音时没有 `citations`。
+
+## 错误
+
+统一格式为 `{"error": {"code": "...", "message": "..."}}`。常见 `code`：`unauthorized`、`invalid_request`、`file_not_found`、`unsupported_type`、`file_too_large`、`file_encrypted`、`file_corrupted`、`page_empty`、`url_forbidden`、`url_unreachable`、`files_not_ready`、`model_busy`、`model_error`。多个文件中有个别失败时仍会回答，失败的列在 `coverage.skipped_files`。
+
+## 设置
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `DOCQA_MODEL` | `doubao-seed-2-2-turbo-261215` | 需支持文本、图片、PDF 和音频 |
+| `DOCQA_DATA_DIR` | `data` | 数据目录 |
+| `DOCQA_RETENTION_HOURS` | `72` | 文字保留时长，到期自动删除 |
+| `DOCQA_MAX_FILE_MB` | `200` | 单文件上限；图片固定为 10 MB |
+| `DOCQA_MAX_FILES` | `20` | 一次对话的文件数上限 |
+| `DOCQA_CONTEXT_CHARS` | `200000` | 一次最多发给模型的资料字数；超出后只选相关段落 |
+| `DOCQA_RECOGNIZE_WORKERS` | `6` | 同时识别的扫描页数 |
+
+## 数据与安全
+
+- 原文件处理完即删除，只保留提取的文字。删除文件会同时清除文字。
+- 提问时，资料文字会发送给火山方舟；扫描页、图片和录音会发送原内容。超过 10 MB 的录音暂存在方舟，删除文件时一并删除，最迟一天后过期。
+- 下载链接时拒绝内网地址，重定向后也会重新检查。
+- 服务默认只监听本机。对外提供时请放在 HTTPS 网关后面，并在网关限流。
+
+## 已知限制
+
+- 不支持旧版 .doc、.xls、.ppt；不读取 Office 文件里的图片和图表。
+- 需要登录或靠脚本加载正文的网页无法读取。
+- 超长资料按关键词和扩展词挑选段落，可能漏掉内容，`coverage.complete` 会是 `false`。
+- 录音转写和时间点由模型生成，不适合要求逐字准确的场景。
+- 使用单机 SQLite，暂不支持多实例；没有内置限流和用量统计。
+
+## 测试
+
+自动测试使用模拟的方舟服务，不产生费用：
+
+```bash
+python -m unittest
+```
+
+服务启动后，可用真实模型验收，会产生少量费用：
+
+```bash
+DOCQA_KEY=调用方密钥 python scripts/live_check.py
+```
