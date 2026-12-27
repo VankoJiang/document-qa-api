@@ -84,11 +84,15 @@ class Ark:
         except (ValueError, KeyError, IndexError, TypeError):
             raise ApiError("model_error", "模型服务返回的数据无法识别。", 502) from None
 
-    def stream(self, messages, max_tokens=4096):
+    def stream(self, messages, max_tokens=4096, looking=False):
         """Yields ("text", str), then ("end", (finish_reason, usage)).
 
-        A busy or slow model is replaced as long as no text was sent.
+        A busy or slow model is replaced as long as no text was sent. Attached pages (looking)
+        go to the recognition model, because the others may only read text.
         """
+        if looking:
+            yield from self.stream_one(messages, max_tokens, self.recognize_model, 60, 2)
+            return
         backup = self.fallback_model if self.fallback_model != self.model else None
         started = False
         try:

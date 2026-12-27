@@ -63,18 +63,45 @@ class Chat(ApiCase):
         self.assertEqual(self.ask("你好")["files"], [])
         self.assertEqual(len(self.ark.answers()[-1]["messages"]), 2)
 
-    def test_partial_answer_while_pages_are_read(self):
+    def test_scans_are_looked_at_before_they_are_recognised(self):
         self.ark.page_delay = {402: 3}
         file_id = self.upload("slow.pdf", pdf(["Readable first page of the file.", 402]))["id"]
         started = time.monotonic()
-        result = self.ask(files=[{"id": file_id}], wait_seconds=1)
-        self.assertLess(time.monotonic() - started, 2.8)
-        self.assertFalse(result["coverage"]["complete"])
+        result = self.ask("第二页写了什么？", files=[{"id": file_id}])
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertEqual((result["coverage"]["complete"], result["coverage"]["pages_viewed"]), (True, 1))
+        self.assertIn("Readable first page", self.evidence())
+        request = self.ark.answers()[-1]
+        label, page, question = request["messages"][-1]["content"]
+        self.assertEqual((label["text"], page["type"]), ("[2] 文件《slow.pdf》第 2 页：", "file"))
+        self.assertIn("第二页写了什么？", question["text"])
+        self.assertEqual(request["model"], self.settings.recognize_model)
+        self.settled(file_id)
+        self.assertEqual(self.ask(files=[{"id": file_id}])["coverage"]["pages_viewed"], 0)
+        self.assertIn("扫描内容编号402", self.evidence())
+
+    def test_only_scans(self):
+        self.ark.page_delay = {406: 2}
+        result = self.ask(files=[{"id": self.upload("scan.pdf", pdf([406]))["id"]}])
+        self.assertEqual(result["citations"][0]["location"]["label"], "第 1 页")
+        self.assertEqual([item["role"] for item in self.ark.answers()[-1]["messages"]], ["system", "user"])
+
+    def test_many_scans_wait_for_recognition(self):
+        self.ark.page_delay = {410: 0, 411: 3, 412: 3}
+        file_id = self.upload("many.pdf", pdf([410, 411, 412]))["id"]
+        result = self.ask(files=[{"id": file_id}], wait_seconds=1.5)
+        self.assertEqual((result["coverage"]["complete"], result["coverage"]["pages_viewed"]), (False, 0))
         self.assertEqual(result["coverage"]["unfinished_files"], [file_id])
         self.assertIn("只是部分内容", self.evidence())
         self.settled(file_id)
-        self.assertTrue(self.ask(files=[{"id": file_id}])["coverage"]["complete"])
-        self.assertIn("扫描内容编号402", self.evidence())
+
+    def test_unreadable_scan_reports_its_own_error(self):
+        self.ark.bad_pages = {407}
+        try:
+            error = self.ask(files=[{"id": self.upload("bad.pdf", pdf([407]))["id"]}], status=None)
+        finally:
+            self.ark.bad_pages = set()
+        self.assertNotEqual(error.get("error", {}).get("code"), "files_not_ready")
 
     def test_not_ready_and_mixed_failure(self):
         self.ark.page_delay = {403: 2}
@@ -259,6 +286,7 @@ class Models(ApiCase):
     def test_each_job_uses_its_own_model(self):
         audio = self.upload("a.wav", recording([(2, True)]))["id"]
         page = self.upload("p.pdf", pdf([300]))["id"]
+        self.settled(page)
         self.ask(files=[{"id": audio}, {"id": page}])
         self.assertEqual(self.ark.answers()[-1]["model"], "answers")
         self.assertEqual({chat["model"] for chat in self.ark.chats if not chat["stream"]}, {"reads"})

@@ -68,7 +68,8 @@ class ApiCase(unittest.TestCase):
     def ask(self, question="说了什么", files=(), status=200, **options):
         response = self.http.post("/v1/chat", json={"messages": [{"role": "user", "content": question}],
                                                    "files": list(files), **options})
-        self.assertEqual(response.status_code, status, response.text)
+        if status:
+            self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
     def stream(self, body):
