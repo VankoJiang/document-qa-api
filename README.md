@@ -1,132 +1,149 @@
-# 文档问答 API（火山方舟版）
+# Document Q&A API (Volcengine Ark)
 
-给手机助手用的文档问答服务：传入文件链接或直接上传，用自然语言提问，流式返回答案和原文引用。
+English | [简体中文](README.zh-CN.md)
 
-- **文档**：PDF（含扫描件）、Word（.docx）、PPT（.pptx）、Excel（.xlsx）、TXT、Markdown、CSV、HTML
-- **图片**：PNG、JPG、WebP
-- **网页**：公开网页链接
-- **录音**：MP3、WAV、M4A、AAC，单次最长 120 分钟
+A document Q&A service made for phone assistants. Send links to files or upload them, ask questions in plain language, and get a streamed answer with citations to the source.
 
-电子版文件在服务器上直接提取文字，不调用模型；只有扫描页、图片和录音才交给模型识别。
+- **Documents**: PDF (including scans), Word (.docx), PowerPoint (.pptx), Excel (.xlsx), TXT, Markdown, CSV, HTML
+- **Images**: PNG, JPG, WebP
+- **Web pages**: public links
+- **Recordings**: MP3, WAV, M4A, AAC, up to 120 minutes each
 
-## 启动
+Text is extracted from digital files on the server, without calling a model. Only scanned pages, images and recordings are sent to a model for recognition.
 
-需要 Python 3.10 以上，以及已开通豆包模型的[火山方舟 API Key](https://docs.volcengine.com/docs/ark/chat-api?lang=zh)。
+> This project is not affiliated with Volcengine. There is also a separate web app, [Document Q&A Plugin](https://github.com/VankoJiang/document-qa-plugin). It uses a different cloud service, and neither project depends on the other's code.
+
+## Quick start
+
+You need Python 3.10 or later and a [Volcengine Ark API key](https://docs.volcengine.com/docs/ark/chat-api?lang=zh) with the Doubao and DeepSeek models enabled. Recordings also need `ffmpeg`.
 
 ```bash
+git clone https://github.com/VankoJiang/document-qa-api.git
+cd document-qa-api
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 ```bash
-export ARK_API_KEY=你的方舟密钥
-export DOCQA_API_KEYS=vendor-a:至少16位的随机密钥
+export ARK_API_KEY=your-ark-key
+export DOCQA_API_KEYS=vendor-a:a-random-key-of-16-or-more-characters
 .venv/bin/python -m docqa_api.server
 ```
 
-服务地址是 `http://127.0.0.1:8780`，可交互的接口文档在 `/docs`。`DOCQA_API_KEYS` 是发给调用方的密钥，每个租户一个，多个用逗号分隔，租户之间看不到彼此的文件。
+The service runs at `http://127.0.0.1:8780`, with interactive API docs at `/docs`. `DOCQA_API_KEYS` holds the keys you give to callers: one per tenant, separated by commas. Tenants cannot see each other's files.
 
-## 提问
+Error messages and location labels are in Chinese. Answers use the language of the question.
+
+## Ask a question
 
 ```bash
 curl -N http://127.0.0.1:8780/v1/chat \
-  -H "Authorization: Bearer 调用方密钥" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer CALLER_KEY" -H "Content-Type: application/json" \
   -d '{
     "stream": true,
-    "messages": [{"role": "user", "content": "对比两份合同的付款条款"}],
+    "messages": [{"role": "user", "content": "Compare the payment terms of the two contracts"}],
     "files": [
-      {"type": "doc", "name": "合同A.pdf", "url": "https://example.com/a.pdf"},
-      {"id": "file_已提交的文件"}
+      {"type": "doc", "name": "contract-a.pdf", "url": "https://example.com/a.pdf"},
+      {"id": "file_already_submitted"}
     ]
   }'
 ```
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `messages` | user、assistant 交替，以 user 开头和结尾。服务不保存对话，每次传完整历史 |
-| `messages[].files` | 该轮新增的文件，后续轮次继续有效 |
-| `files` | 当前轮文件的简写。每项为 `id`，或 `type`（`doc`、`link`、`audio`）加 `url` |
-| `stream` | 默认 `false` |
-| `max_tokens` | 答案长度上限，默认 4096 |
-| `wait_seconds` | 最多等文件处理多久，默认 60；超时后用已读完的部分回答，`coverage` 会注明 |
+| `messages` | Alternating user and assistant messages, starting and ending with user. The service does not store conversations, so send the full history each time |
+| `messages[].files` | Files added in that turn. They stay available in later turns |
+| `files` | Shorthand for the current turn's files. Each item has an `id`, or a `type` (`doc`, `link`, `audio`) and a `url` |
+| `stream` | `false` by default |
+| `max_tokens` | Maximum answer length, 4096 by default |
+| `wait_seconds` | How long to wait for files, 60 by default. After that, the answer uses what has been read so far and `coverage` says so |
 
-流式事件依次为：
+Streamed events, in order:
 
-| 事件 | 内容 |
+| Event | Content |
 |---|---|
-| `status` | `reading`（含每个文件的进度）或 `answering` |
-| `delta` | 答案文字片段 `text` |
-| `citations` | 答案中 `[n]` 对应的文件名、位置（页、幻灯片、工作表、时间点）和原文；直接看扫描页回答时原文为空 |
-| `done` | 文件状态、资料覆盖情况、是否截断、token 用量 |
-| `error` | 生成中途出错时的 `code` 和 `message` |
+| `status` | `reading` (with the progress of each file) or `answering` |
+| `delta` | A piece of the answer in `text` |
+| `citations` | For each `[n]` in the answer: file name, location (page, slide, sheet or time) and source text. The source text is empty when the model looked at a scanned page directly |
+| `done` | File states, how much of the material was covered, whether the answer was cut off, and token usage |
+| `error` | `code` and `message`, if something fails while answering |
 
-非流式返回同样的内容：`answer`、`citations`、`files`、`coverage`、`truncated`、`usage`。`usage` 只含问答本身，不含扫描页和录音识别。
+Without streaming, the response has the same information in `answer`, `citations`, `files`, `coverage`, `truncated` and `usage`. `usage` covers only the question and answer, not the recognition of scans and recordings.
 
-## 预读：让用户感觉更快
+## Read files early
 
-用户一选中文件就提交，等问题打完时通常已经读好。
+Submit a file as soon as the user picks it. It is often ready by the time they finish typing.
 
-| 接口 | 用途 |
+| Endpoint | Purpose |
 |---|---|
-| `POST /v1/files` | 提交链接：`{"type": "doc", "url": "...", "name": "a.pdf"}` |
-| `POST /v1/files/upload` | 上传文件：请求体为文件内容，`X-File-Name` 为 URL 编码后的文件名 |
-| `GET /v1/files/{id}` | 查询进度；`askable` 为 `true` 时即可提问 |
-| `DELETE /v1/files/{id}` | 删除文件及其文字 |
+| `POST /v1/files` | Submit a link: `{"type": "doc", "url": "...", "name": "a.pdf"}` |
+| `POST /v1/files/upload` | Upload a file: the body is the file content, and `X-File-Name` is the URL-encoded file name |
+| `GET /v1/files/{id}` | Check progress. Questions can be asked once `askable` is `true` |
+| `DELETE /v1/files/{id}` | Delete a file and its text |
 
-多轮对话请用 `id`。带签名的链接每次都不同，重复传 `url` 会重复处理。
+Use the `id` in multi-turn conversations. Signed links change every time, so sending the `url` again processes the file again.
 
-扫描页会逐页识别成文字。只有一两页时，不等识别完，先让模型直接看页面回答，`coverage.pages_viewed` 是直接看的页数；三页以上时等识别完再回答。
+Scanned pages are recognised one by one. If there are only one or two, the model answers by looking at the pages directly instead of waiting, and `coverage.pages_viewed` gives their number. With three or more, the answer waits for recognition.
 
-录音在停顿处切成不超过 40 秒的小段，同时转写。回答能引用到时间点；时间按切点和字数推算，可能有几秒误差。不区分说话人。
+Recordings are split at pauses into pieces of up to 40 seconds, which are transcribed in parallel. Citations point to a time, estimated from the cut points and the amount of text, so it can be off by some seconds. Speakers are not told apart.
 
-## 错误
+## Errors
 
-统一格式为 `{"error": {"code": "...", "message": "..."}}`。常见 `code`：`unauthorized`、`invalid_request`、`file_not_found`、`unsupported_type`、`file_too_large`、`file_encrypted`、`file_corrupted`、`page_empty`、`url_forbidden`、`url_unreachable`、`files_not_ready`、`model_busy`、`model_error`。多个文件中有个别失败时仍会回答，失败的列在 `coverage.skipped_files`。
+All errors look like `{"error": {"code": "...", "message": "..."}}`. Common codes: `unauthorized`, `invalid_request`, `file_not_found`, `unsupported_type`, `file_too_large`, `file_encrypted`, `file_corrupted`, `page_empty`, `url_forbidden`, `url_unreachable`, `files_not_ready`, `model_busy`, `model_error`. If only some of the files fail, the question is still answered and the failed ones are listed in `coverage.skipped_files`.
 
-## 设置
+## Settings
 
-| 环境变量 | 默认值 | 说明 |
+| Variable | Default | Description |
 |---|---|---|
-| `DOCQA_MODEL` | `doubao-seed-2-0-mini-260428` | 回答问题的模型，可换成方舟上的其他文本模型 |
-| `DOCQA_FALLBACK_MODEL` | `deepseek-v4-1-flash-261214` | 主模型繁忙、出错或 25 秒没有回应时改用它；与主模型相同则不切换 |
-| `DOCQA_RECOGNIZE_MODEL` | `doubao-seed-2-0-mini-260428` | 识别扫描页、图片和录音的模型，需支持 PDF 和音频输入 |
-| `DOCQA_DATA_DIR` | `data` | 数据目录 |
-| `DOCQA_RETENTION_HOURS` | `72` | 文字保留时长，到期自动删除 |
-| `DOCQA_MAX_FILE_MB` | `200` | 单文件上限；图片固定为 10 MB |
-| `DOCQA_MAX_FILES` | `20` | 一次对话的文件数上限 |
-| `DOCQA_CONTEXT_CHARS` | `200000` | 一次最多发给模型的资料字数；超出后只选相关段落 |
-| `DOCQA_RECOGNIZE_WORKERS` | `6` | 同时识别的扫描页数 |
+| `DOCQA_MODEL` | `doubao-seed-2-0-mini-260428` | Answers questions. Any other text model on Ark can be used |
+| `DOCQA_FALLBACK_MODEL` | `deepseek-v4-1-flash-261214` | Used when the main model is busy, fails, or stays silent for 25 seconds. Set it to the main model to turn this off |
+| `DOCQA_RECOGNIZE_MODEL` | `doubao-seed-2-0-mini-260428` | Reads scans, images and recordings. Must accept PDF and audio input |
+| `DOCQA_DATA_DIR` | `data` | Data folder |
+| `DOCQA_RETENTION_HOURS` | `72` | How long text is kept before it is deleted |
+| `DOCQA_MAX_FILE_MB` | `200` | File size limit. Images are always limited to 10 MB |
+| `DOCQA_MAX_FILES` | `20` | Files per conversation |
+| `DOCQA_CONTEXT_CHARS` | `200000` | Most characters of source text sent to the model at once. Beyond that, only relevant passages are sent |
+| `DOCQA_RECOGNIZE_WORKERS` | `6` | Scanned pages recognised at the same time |
 
-## 数据与安全
+## Cost
 
-- 原文件处理完即删除，只保留提取的文字。删除文件会同时清除文字。
-- 提问时，资料文字会发送给火山方舟；扫描页、图片和录音会发送原内容。
-- 下载链接时拒绝内网地址，重定向后也会重新检查。
-- 服务默认只监听本机。对外提供时请放在 HTTPS 网关后面，并在网关限流。
+With the default models, a question about up to 30,000 Chinese characters of text costs about ¥0.0003–0.005. Scans cost about ¥0.0014 per page and recordings about ¥0.09 per hour. Long documents cost far more: see [the cost breakdown](docs/cost.md).
 
-## 已知限制
+## Data and security
 
-- 不支持旧版 .doc、.xls、.ppt；不读取 Office 文件里的图片和图表。
-- 需要登录或靠脚本加载正文的网页无法读取。
-- 超长资料按关键词和扩展词挑选段落，可能漏掉内容，`coverage.complete` 会是 `false`。
-- 录音由模型转写，可能听错人名和数字，不适合要求逐字准确的场景。模型不擅长统计条数，这类回答需要核对。
-- 使用单机 SQLite，暂不支持多实例；没有内置限流和用量统计。
+- Original files are deleted once processed. Only the extracted text is kept, and deleting a file removes it too.
+- Source text is sent to Volcengine Ark when a question is asked. Scanned pages, images and recordings are sent as they are.
+- Links to private network addresses are refused, including after redirects.
+- The service listens only on your own machine by default. To offer it to others, put it behind an HTTPS gateway that limits request rates.
 
-## 测试
+## Known limits
 
-自动测试使用模拟的方舟服务，不产生费用：
+- Old .doc, .xls and .ppt files are not supported. Pictures and charts inside Office files are not read.
+- Pages that need a login or load their text with scripts cannot be read.
+- For very long material, passages are chosen by keywords and related terms, so some content may be missed. `coverage.complete` is then `false`.
+- Transcripts are made by a model and may get names and numbers wrong, so do not rely on them word for word. Models are also poor at counting items, so check such answers.
+- Recordings of one to two hours, noisy meetings, very large files and many simultaneous users have not been tested yet.
+- It uses SQLite on one machine and does not support several instances. There is no built-in rate limiting or usage reporting.
 
-```bash
-python -m unittest
-```
+## Tests
 
-服务启动后，可用真实模型验收，会产生少量费用：
-
-```bash
-DOCQA_KEY=调用方密钥 python scripts/live_check.py
-```
-
-对比不同模型的正确率、速度和费用：
+The automated tests use a simulated Ark service and cost nothing:
 
 ```bash
-ARK_API_KEY=方舟密钥 python scripts/compare_models.py
+.venv/bin/python -m unittest
 ```
+
+With the service running, check it against the real models (small cost):
+
+```bash
+DOCQA_KEY=CALLER_KEY .venv/bin/python scripts/live_check.py
+```
+
+Compare models on accuracy, speed and cost:
+
+```bash
+ARK_API_KEY=your-ark-key .venv/bin/python scripts/compare_models.py
+```
+
+## License
+
+[MIT](LICENSE)
