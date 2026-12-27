@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from urllib.parse import quote
 
 import httpx
 import uvicorn
@@ -52,7 +53,7 @@ class ApiCase(unittest.TestCase):
         cls.folder.cleanup()
 
     def upload(self, name, body, status=202):
-        response = self.http.post("/v1/files/upload", content=body, headers={"X-File-Name": httpx.URL("http://x/", params={"n": name}).query.decode()[2:]})
+        response = self.http.post("/v1/files/upload", content=body, headers={"X-File-Name": quote(name)})
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
 
