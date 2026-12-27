@@ -86,6 +86,22 @@ curl -N http://127.0.0.1:8780/v1/chat \
 
 录音在停顿处切成不超过 40 秒的小段，同时转写。回答能引用到时间点；时间按切点和字数推算，可能有几秒误差。不区分说话人。
 
+## 给 AI agent 使用
+
+项目自带一个 skill：[`skills/document-qa-api`](skills/document-qa-api/SKILL.md)。agent 可以用它通过已启动的服务，对文件、链接和录音提问。在 Claude Code 中使用时，把它复制到 skills 目录：
+
+```bash
+mkdir -p ~/.claude/skills && cp -R skills/document-qa-api ~/.claude/skills/
+```
+
+在 agent 的运行环境里把 `DOCQA_KEY` 设为调用方密钥，然后说“用 document-qa-api 对比这两份合同”即可。其他 agent 可以直接读取 `SKILL.md`。也可以自己运行脚本，只需要 Python 3：
+
+```bash
+DOCQA_KEY=调用方密钥 python3 skills/document-qa-api/scripts/docqa_api.py ask "有哪些要点？" --file report.pdf
+```
+
+脚本默认连接 `http://127.0.0.1:8780`。服务在其他地址时请设置 `DOCQA_API_URL`，跨机器访问请使用 HTTPS。
+
 ## 错误
 
 统一格式为 `{"error": {"code": "...", "message": "..."}}`。常见 `code`：`unauthorized`、`invalid_request`、`file_not_found`、`unsupported_type`、`file_too_large`、`file_encrypted`、`file_corrupted`、`page_empty`、`url_forbidden`、`url_unreachable`、`files_not_ready`、`model_busy`、`model_error`。多个文件中有个别失败时仍会回答，失败的列在 `coverage.skipped_files`。

@@ -88,6 +88,22 @@ Scanned pages are recognised one by one. If there are only one or two, the model
 
 Recordings are split at pauses into pieces of up to 40 seconds, which are transcribed in parallel. Citations point to a time, estimated from the cut points and the amount of text, so it can be off by some seconds. Speakers are not told apart.
 
+## Use it from an AI agent
+
+The project includes a skill, [`skills/document-qa-api`](skills/document-qa-api/SKILL.md), that lets an agent ask about files, links and recordings through a running service. For Claude Code, copy it into your skills directory:
+
+```bash
+mkdir -p ~/.claude/skills && cp -R skills/document-qa-api ~/.claude/skills/
+```
+
+Set `DOCQA_KEY` to a caller key in the environment the agent runs in, then say something like "Use document-qa-api to compare these two contracts". For other agents, point them to `SKILL.md`. You can also run the script yourself; it needs only Python 3:
+
+```bash
+DOCQA_KEY=CALLER_KEY python3 skills/document-qa-api/scripts/docqa_api.py ask "What are the key points?" --file report.pdf
+```
+
+The script connects to `http://127.0.0.1:8780` by default. Set `DOCQA_API_URL` to use another address, with HTTPS if it is on another machine.
+
 ## Errors
 
 All errors look like `{"error": {"code": "...", "message": "..."}}`. Common codes: `unauthorized`, `invalid_request`, `file_not_found`, `unsupported_type`, `file_too_large`, `file_encrypted`, `file_corrupted`, `page_empty`, `url_forbidden`, `url_unreachable`, `files_not_ready`, `model_busy`, `model_error`. If only some of the files fail, the question is still answered and the failed ones are listed in `coverage.skipped_files`.
