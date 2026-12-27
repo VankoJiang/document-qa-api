@@ -11,6 +11,8 @@ A document Q&A service made for phone assistants. Send links to files or upload 
 
 Text is extracted from digital files on the server, without calling a model. Only scanned pages, images and recordings are sent to a model for recognition.
 
+> **The code is open source, but the models are a paid cloud service.** Answers, scan recognition and transcription all run on Volcengine Ark, so you need your own API key and pay for what you use. Text extraction, search and the SQLite database run on your own server. It cannot run fully offline.
+>
 > This project is not affiliated with Volcengine. There is also a separate web app, [Document Q&A Plugin](https://github.com/VankoJiang/document-qa-plugin). It uses a different cloud service, and neither project depends on the other's code.
 
 ## Quick start
